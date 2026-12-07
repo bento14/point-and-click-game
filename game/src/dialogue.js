@@ -1,31 +1,33 @@
-// dialogue.js — the dialogue box: who is speaking, what they say, and how the box
-// answers a click or a key press. Dialogue is a queue of lines; clicking (or Enter)
-// advances one line, and the last line closes the box.
+// dialogue.js — the dialogue box queue. Lines are queued in order and
+// shown one at a time; a click (or Enter / Space) advances to the next.
 
-import { currentDialogueLine, advanceDialogue, dialogueDone } from './state.js';
-
-// True while a dialogue box is on screen with a line to read.
-export function dialogueOpen(state) {
-  return !!currentDialogueLine(state);
+export function queueDialogue(state, speaker, lines) {
+  for (const text of lines) state.dialogue.push({ speaker, text });
+  if (!state.dialogueOpen) advanceDialogue(state);
 }
 
-// Handle a click (or Enter/Space) while dialogue is showing. Returns true when the
-// click was spent on the dialogue and should not also walk Mira somewhere.
-export function handleDialogueClick(state) {
-  if (!dialogueOpen(state)) return false;
-  if (!dialogueDone(state)) {
-    advanceDialogue(state);
-    return true;
+export function say(state, speaker, text) {
+  queueDialogue(state, speaker, [text]);
+}
+
+export function advanceDialogue(state) {
+  const next = state.dialogue.shift();
+  if (next) {
+    state.dialogueOpen = true;
+    state.dialogueSpeaker = next.speaker;
+    state.dialogueText = next.text;
+  } else {
+    state.dialogueOpen = false;
+    state.dialogueSpeaker = '';
+    state.dialogueText = '';
   }
-  // Last line read: close the box.
-  state.dialogue = [];
-  state.dialogueIndex = 0;
-  return true;
 }
 
-// The speaker colours used in the dialogue box.
-export const SPEAKER_COLOURS = {
-  Mira: '#f2c14e',
-  'Old Tobin': '#7ec8c0',
-  Pip: '#e8a0b4',
-};
+export function closeDialogue(state) {
+  state.dialogue = [];
+  advanceDialogue(state);
+}
+
+export function dialogueIsOpen(state) {
+  return state.dialogueOpen;
+}
