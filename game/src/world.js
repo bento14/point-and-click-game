@@ -1,237 +1,426 @@
-// world.js — the world itself: three scenes, their hotspots, and the story logic that
-// runs when Mira reaches one. A hotspot answers in one of three ways: a plain look or
-// talk, a take, or a use of an inventory item on it. NPCs remember what Mira did —
-// Tobin the fisherman changes what he says once she has helped him.
+// world.js — the three scenes of The Midnight Bakery, their hotspots and
+// the story puzzles. Every puzzle is solved from the story, never by
+// combining everything with everything: flour from the bin, moon-yeast
+// fetched by Kunang, honey traded from Sari for cinnamon, dough mixed in
+// the bowl, and the sleeping oven woken by Kunang's song.
 
-import { ITEM_DEFS } from './state.js';
+import { addItem, hasItem, removeItem } from './state.js';
+import { queueDialogue, say } from './dialogue.js';
+import { playBakeChord, playChime, playPickup, playSnore } from './audio.js';
 
-function say(lines) {
-  return { type: 'say', lines };
+const ITEMS = {
+  flour: { id: 'flour', name: 'Flour Sack', color: '#f7f0dc', glyph: 'flour' },
+  yeast: { id: 'yeast', name: 'Moon-Yeast', color: '#b8e6ff', glyph: 'yeast' },
+  cinnamon: { id: 'cinnamon', name: 'Cinnamon', color: '#a85b2a', glyph: 'cinnamon' },
+  honey: { id: 'honey', name: 'Honey Pot', color: '#e8a91c', glyph: 'honey' },
+  dough: { id: 'dough', name: 'Dawn Dough', color: '#e8d5a8', glyph: 'dough' },
+};
+
+function missingIngredients(state) {
+  const missing = [];
+  if (!hasItem(state, 'flour')) missing.push('flour');
+  if (!hasItem(state, 'yeast')) missing.push('moon-yeast');
+  if (!hasItem(state, 'honey')) missing.push('honey');
+  return missing;
 }
-function go(scene) {
-  return { type: 'go', scene };
-}
-function win() {
-  return { type: 'win' };
+
+function mixTheDough(state) {
+  const missing = missingIngredients(state);
+  if (missing.length > 0) {
+    say(
+      state,
+      'Bima',
+      `The bowl is waiting. I still need ${missing.join(' and ')} before I can mix the dough.`,
+    );
+    return;
+  }
+  removeItem(state, 'flour');
+  removeItem(state, 'yeast');
+  removeItem(state, 'honey');
+  addItem(state, ITEMS.dough);
+  state.flags.doughMade = true;
+  playChime();
+  queueDialogue(state, 'Bima', [
+    'Flour, moon-yeast, honey — in they go. The spoon turns by itself, almost.',
+    'Look at that dough glow. The dawn loaf is nearly real. Now the oven must wake.',
+  ]);
 }
 
-const TOBIN_FIRST = [
-  { speaker: 'Old Tobin', text: 'Mira! The light is out, and my boys are still out on the water. If that lamp stays dark, they will never find the harbour.' },
-  { speaker: 'Mira', text: 'I am going to relight it, Tobin. But the lighthouse door is locked, and I have no key.' },
-  { speaker: 'Old Tobin', text: 'The key? Aye, I keep it — the keeper trusted me with it. But my supper is still swimming, lass. Bring me a fat fish, and the key is yours.' },
-];
-const TOBIN_NO_FISH = [
-  { speaker: 'Old Tobin', text: 'No fish, no key, lass. That is the deal. My basket by the boats usually has a fat one in it.' },
-];
-const TOBIN_TRADE = [
-  { speaker: 'Old Tobin', text: 'A fat one! You have an eye for fish, Mira. Here — the brass key. The keeper stamped it with a wave so no one would mistake it.' },
-  { speaker: 'Mira', text: 'Thank you, Tobin. I will have that lamp burning before the boats turn for home.' },
-  { speaker: 'Old Tobin', text: 'Mind the stairs, lass. And when the light comes back on — that will be my doing too, mind!' },
-];
-const TOBIN_AFTER = [
-  { speaker: 'Old Tobin', text: 'You have the key now, lass. The lighthouse door is waiting, and so are my boys out on the water.' },
-];
-const TOBIN_LIT = [
-  { speaker: 'Old Tobin', text: 'Look at her shine! My boys will see that light from halfway to the horizon. You did it, Mira — and do not forget who lent you the key!' },
-];
+function talkToSari(state) {
+  const f = state.flags;
+  if (!f.metSari) {
+    f.metSari = true;
+    queueDialogue(state, 'Sari', [
+      'Bima! Baking at midnight again? The whole street smells of cinnamon already.',
+      'I have the last pot of wild honey. It is yours — if you bring me cinnamon from your pantry. My tea has been plain for a week.',
+    ]);
+    return;
+  }
+  if (!f.tradedHoney && hasItem(state, 'cinnamon')) {
+    removeItem(state, 'cinnamon');
+    addItem(state, ITEMS.honey);
+    f.tradedHoney = true;
+    playPickup();
+    queueDialogue(state, 'Sari', [
+      'Cinnamon! Oh, you remembered. Here — the honey, as promised.',
+      'But listen: the first slice of that dawn loaf is mine. I will remember this, baker.',
+    ]);
+    return;
+  }
+  if (f.tradedHoney) {
+    say(
+      state,
+      'Sari',
+      'The honey is yours, the promise is mine: first slice of the dawn loaf, remember? My kettle is already on.',
+    );
+    return;
+  }
+  say(
+    state,
+    'Sari',
+    'Cinnamon, Bima. A stick or two from your pantry, and the honey pot is yours. I do not forget a promise — and I do not forget a debt either.',
+  );
+}
 
+function talkToKunang(state) {
+  const f = state.flags;
+  if (state.scene === 'pantry') {
+    if (f.sawYeast && !f.yeastFetched) {
+      f.yeastFetched = true;
+      addItem(state, ITEMS.yeast);
+      playChime();
+      queueDialogue(state, 'Kunang', [
+        'Up I go! Little wings, big jar — got it!',
+        'Moon-yeast! It sparkles like it remembers the moon. Keep it safe, Bima.',
+      ]);
+      return;
+    }
+    if (f.yeastFetched) {
+      say(state, 'Kunang', 'The jar is empty now, but my light is not. Where to next, Bima?');
+      return;
+    }
+    say(
+      state,
+      'Kunang',
+      'Something glints on the high shelf, Bima. Too high for you — but not for a firefly. Take a look first!',
+    );
+    return;
+  }
+  if (state.scene === 'oven') {
+    if (hasItem(state, 'dough') && !f.ovenSung) {
+      f.ovenSung = true;
+      playChime();
+      queueDialogue(state, 'Kunang', [
+        'A song for a sleepy oven? I know just the one — my grandmother taught the fireflies!',
+        'Hear that hum? The oven is listening now. Put the dough in, Bima, quick!',
+      ]);
+      return;
+    }
+    if (f.ovenSung) {
+      say(state, 'Kunang', 'The oven is awake and humming my song. Bake, Bima, bake!');
+      return;
+    }
+    say(
+      state,
+      'Kunang',
+      'The oven will not wake for shouting. It wants dough first — and then a little song.',
+    );
+    return;
+  }
+  say(
+    state,
+    'Kunang',
+    'I will light your way, Bima. The pantry hides what you need — flour, cinnamon, and something sparkling up high.',
+  );
+}
+
+function useOven(state, api) {
+  const f = state.flags;
+  if (state.won) {
+    say(state, 'Bima', 'The dawn loaf is baked. Smell that? Sunrise is coming, and so is breakfast.');
+    return;
+  }
+  if (!hasItem(state, 'dough')) {
+    playSnore();
+    say(
+      state,
+      'Oven',
+      'Zzz... rrrumble... The great oven snores. It will not wake for an empty baker — it wants the dawn dough.',
+    );
+    return;
+  }
+  if (!f.ovenSung) {
+    playSnore();
+    say(
+      state,
+      'Oven',
+      'Zzz... The oven stirs, then settles. It is still asleep — it needs a song before it will bake. Kunang knows one.',
+    );
+    return;
+  }
+  removeItem(state, 'dough');
+  state.won = true;
+  playBakeChord();
+  api.winGame();
+  queueDialogue(state, 'Bima', [
+    'In goes the dough — and the oven wakes, warm and humming!',
+    'The dawn loaf rises, golden as sunrise. We did it, Kunang. We really did it.',
+  ]);
+}
+
+function useYeastJar(state) {
+  const f = state.flags;
+  if (f.yeastFetched) {
+    say(state, 'Bima', 'The high shelf is empty now. Kunang carried the moon-yeast down safe.');
+    return;
+  }
+  f.sawYeast = true;
+  say(
+    state,
+    'Bima',
+    'The moon-yeast jar — right up on the highest shelf! My arms are too short... but Kunang could fly up there.',
+  );
+}
+
+function useFlourBin(state) {
+  if (state.flags.hasFlour) {
+    say(state, 'Bima', 'The flour bin is empty now. What I took is already in my bag.');
+    return;
+  }
+  state.flags.hasFlour = true;
+  addItem(state, ITEMS.flour);
+  playPickup();
+  say(state, 'Bima', 'Flour, fresh from the mill. One sack for the dawn loaf — the rest can wait.');
+}
+
+function useCinnamon(state) {
+  if (state.flags.hasCinnamon) {
+    say(state, 'Bima', 'Only dust left where the cinnamon was. Sari has the rest now.');
+    return;
+  }
+  state.flags.hasCinnamon = true;
+  addItem(state, ITEMS.cinnamon);
+  playPickup();
+  say(state, 'Bima', 'Cinnamon sticks, warm as a hug. Sari has been asking for these all week...');
+}
+
+// Each hotspot: where it sits, where Bima walks to, and what happens when
+// he uses it — or when an inventory item is used on it.
 export const SCENES = {
-  village: {
-    id: 'village',
-    name: 'Village Lane',
-    groundY: 470,
-    spawnX: 300,
+  front: {
+    name: 'Bakery Front',
     hotspots: [
       {
-        id: 'oil', label: 'Oil Can', x: 185, y: 428, r: 42, icon: '◉', walkX: 240,
-        visible: (s) => !s.flags.tookOil,
-        onUse: (s) => {
-          s.flags.tookOil = true;
-          s.objective = 'Bring a fish to Old Tobin, and trade it for the brass key.';
-          return { type: 'take', item: 'oil', lines: [
-            { speaker: 'Mira', text: 'A can of lamp oil, left by the harbour shed. Heavy — and full. This is exactly what the lamp needs.' },
-          ] };
+        id: 'pantryDoor',
+        label: 'Pantry Door',
+        x: 132,
+        y: 356,
+        r: 34,
+        walkX: 150,
+        verb: 'Enter the pantry',
+        onUse(state, api) {
+          api.goToScene('pantry');
         },
       },
       {
-        id: 'fish', label: 'Fish Basket', x: 640, y: 452, r: 46, icon: '><>', walkX: 600,
-        visible: (s) => !s.flags.tookFish,
-        onUse: (s) => {
-          s.flags.tookFish = true;
-          return { type: 'take', item: 'fish', lines: [
-            { speaker: 'Mira', text: 'One fat fish, still flopping. Tobin said a fish would buy the lighthouse key.' },
-          ] };
+        id: 'ovenDoor',
+        label: 'Oven Room Door',
+        x: 636,
+        y: 352,
+        r: 36,
+        walkX: 636,
+        verb: 'Enter the oven room',
+        onUse(state, api) {
+          api.goToScene('oven');
         },
       },
       {
-        id: 'tobin', label: 'Old Tobin', x: 955, y: 420, r: 56, icon: '⚓', walkX: 880,
-        onUse: (s) => {
-          if (s.flags.lampLit) return say(TOBIN_LIT);
-          if (s.flags.tobinHelped) return say(TOBIN_AFTER);
-          if (s.inventory.includes('fish')) {
-            s.flags.tobinHelped = true;
-            s.flags.metTobin = true;
-            s.inventory = s.inventory.filter((i) => i !== 'fish');
-            s.inventory.push('key');
-            s.objective = 'Unlock the lighthouse door with the brass key.';
-            return { type: 'trade', lines: TOBIN_TRADE };
-          }
-          if (s.flags.metTobin) return say(TOBIN_NO_FISH);
-          s.flags.metTobin = true;
-          return say(TOBIN_FIRST);
+        id: 'sari',
+        label: "Sari's Stall",
+        x: 1048,
+        y: 296,
+        r: 42,
+        walkX: 948,
+        verb: 'Talk to Sari',
+        onUse(state) {
+          talkToSari(state);
+        },
+        onUseItem(state, _api, itemId) {
+          if (itemId === 'cinnamon') talkToSari(state);
+          else say(state, 'Sari', 'Sweet of you, but I only trade in cinnamon tonight.');
         },
       },
       {
-        id: 'cat', label: 'Pip the Cat', x: 430, y: 486, r: 34, icon: '🐾', walkX: 470,
-        onUse: (s) => {
-          s.flags.pettedCat = true;
-          let hint = 'Pip purrs and butts her head against your hand. Somewhere out there, a lighthouse is waiting.';
-          if (!s.flags.tookOil) hint = 'Pip trots toward the harbour shed and meows at a rusty oil can. Cats know where the useful things are.';
-          else if (!s.flags.tobinHelped) hint = 'Pip stares at Old Tobin, then at the fish basket, then at you. Even the cat has worked out the deal.';
-          else if (!s.flags.doorUnlocked) hint = 'Pip pads toward the lighthouse path and looks back at you, tail high. The door, she seems to say. The door.';
-          else if (!s.flags.lampLit) hint = 'Pip curls up on the warm step and watches the lighthouse. Oil, then wick, then a spark — she has seen the keeper do it a hundred times.';
-          return say([
-            { speaker: 'Mira', text: hint },
-            { speaker: 'Pip', text: 'Mrrp.' },
-          ]);
+        id: 'kunang',
+        label: 'Kunang the Firefly',
+        x: 1178,
+        y: 148,
+        r: 26,
+        walkX: 1060,
+        verb: 'Talk to Kunang',
+        onUse(state) {
+          talkToKunang(state);
         },
-      },
-      {
-        id: 'cottage', label: "Mira's Cottage", x: 90, y: 360, r: 58, icon: '⌂', walkX: 150,
-        onUse: () => say([
-          { speaker: 'Mira', text: 'My cottage. Tools on every shelf, half-finished gadgets on every table. The keeper used to say I was born with a spanner in my hand.' },
-        ]),
-      },
-      {
-        id: 'path', label: 'Path to the Lighthouse', x: 1190, y: 440, r: 52, icon: '➜', walkX: 1160,
-        onUse: () => go('door'),
       },
     ],
   },
-
-  door: {
-    id: 'door',
-    name: 'Lighthouse Door',
-    groundY: 470,
-    spawnX: 180,
+  pantry: {
+    name: 'Pantry',
     hotspots: [
       {
-        id: 'door', label: 'Brass Door', x: 640, y: 380, r: 70, icon: '⚿', walkX: 640,
-        labelFor: (s) => (s.flags.doorUnlocked ? 'Enter the Lighthouse' : 'Brass Door'),
-        onUse: (s) => {
-          if (s.flags.doorUnlocked) return go('lamp');
-          return say([
-            { speaker: 'Mira', text: 'Locked tight. The brass keyhole is stamped with a wave — the same stamp as the key Tobin keeps.' },
-          ]);
-        },
-        onUseWith: (s, item) => {
-          if (item === 'key') {
-            s.flags.doorUnlocked = true;
-            s.objective = 'Climb to the lamp room and relight the great lamp.';
-            return { type: 'unlock', lines: [
-              { speaker: 'Mira', text: 'The brass key turns with a heavy clunk. The door swings open — salt air, dust, and the smell of old lamp oil.' },
-            ] };
-          }
-          return say([{ speaker: 'Mira', text: `That will not open a lighthouse door. The keyhole wants a key — a brass one, stamped with a wave.` }]);
+        id: 'flourBin',
+        label: 'Flour Bin',
+        x: 300,
+        y: 398,
+        r: 38,
+        walkX: 300,
+        verb: 'Take some flour',
+        onUse(state) {
+          useFlourBin(state);
         },
       },
       {
-        id: 'tower', label: 'The Tower', x: 430, y: 250, r: 60, icon: '▲', walkX: 470,
-        onUse: (s) => say([
-          { speaker: 'Mira', text: s.flags.lampLit
-            ? 'The lamp room glows gold against the dusk. From here, the whole village looks safe.'
-            : 'The tower stands dark against the evening sky. No light in the lamp room — no wonder the boats are nervous.' },
-        ]),
+        id: 'cinnamon',
+        label: 'Cinnamon Sticks',
+        x: 640,
+        y: 378,
+        r: 30,
+        walkX: 640,
+        verb: 'Take the cinnamon',
+        onUse(state) {
+          useCinnamon(state);
+        },
       },
       {
-        id: 'gulls', label: 'Gulls', x: 920, y: 200, r: 46, icon: '≋', walkX: 880,
-        onUse: () => say([
-          { speaker: 'Mira', text: 'Gulls circling the tower, crying at the dark lamp. Even the birds know something is wrong.' },
-        ]),
+        id: 'yeastJar',
+        label: 'Moon-Yeast Jar',
+        x: 980,
+        y: 168,
+        r: 30,
+        walkX: 900,
+        verb: 'Reach for the jar',
+        onUse(state) {
+          useYeastJar(state);
+        },
       },
       {
-        id: 'back', label: 'Back to the Village', x: 90, y: 460, r: 48, icon: '➜', walkX: 120,
-        onUse: () => go('village'),
+        id: 'kunang',
+        label: 'Kunang the Firefly',
+        x: 700,
+        y: 198,
+        r: 26,
+        walkX: 700,
+        verb: 'Ask Kunang for help',
+        onUse(state) {
+          talkToKunang(state);
+        },
+      },
+      {
+        id: 'frontDoor',
+        label: 'Door to the Front',
+        x: 92,
+        y: 358,
+        r: 34,
+        walkX: 112,
+        verb: 'Back to the front',
+        onUse(state, api) {
+          api.goToScene('front');
+        },
       },
     ],
   },
-
-  lamp: {
-    id: 'lamp',
-    name: 'Lamp Room',
-    groundY: 500,
-    spawnX: 180,
+  oven: {
+    name: 'Oven Room',
     hotspots: [
       {
-        id: 'lamp', label: 'The Great Lamp', x: 640, y: 330, r: 90, icon: '✦', walkX: 640,
-        labelFor: (s) => (s.flags.lampLit ? 'The Great Lamp (lit)' : 'The Great Lamp'),
-        onUse: (s) => {
-          if (s.flags.lampLit) return say([{ speaker: 'Mira', text: 'The great lamp burns bright and steady. The light sweeps the sea, and every boat will find its way home.' }]);
-          if (!s.flags.lampOiled) return say([{ speaker: 'Mira', text: 'The great lamp is dry as a bone. It needs lamp oil before anything else will work.' }]);
-          if (!s.flags.lampWicked) return say([{ speaker: 'Mira', text: 'The lamp has oil, but the old wick is burnt to a stump. It needs a fresh wick.' }]);
-          return say([{ speaker: 'Mira', text: 'Oil in, fresh wick in. All it needs now is a spark — my tinderbox will do it.' }]);
+        id: 'oven',
+        label: 'Sleeping Oven',
+        x: 640,
+        y: 300,
+        r: 62,
+        walkX: 640,
+        verb: 'Wake the oven',
+        onUse(state, api) {
+          useOven(state, api);
         },
-        onUseWith: (s, item) => {
-          if (s.flags.lampLit) return say([{ speaker: 'Mira', text: 'It is already burning bright. Leave it be.' }]);
-          if (item === 'oil') {
-            if (s.flags.lampOiled) return say([{ speaker: 'Mira', text: 'The lamp is already full of oil.' }]);
-            s.flags.lampOiled = true;
-            s.inventory = s.inventory.filter((i) => i !== 'oil');
-            return { type: 'pour', lines: [{ speaker: 'Mira', text: 'Glug, glug. The lamp drinks the oil. Now it needs a fresh wick.' }] };
-          }
-          if (item === 'wick') {
-            if (!s.flags.lampOiled) return say([{ speaker: 'Mira', text: 'A wick in a dry lamp is no good. Oil first, then the wick.' }]);
-            if (s.flags.lampWicked) return say([{ speaker: 'Mira', text: 'The fresh wick is already in place.' }]);
-            s.flags.lampWicked = true;
-            s.inventory = s.inventory.filter((i) => i !== 'wick');
-            return { type: 'wick', lines: [{ speaker: 'Mira', text: 'The fresh wick slides in and soaks up the oil. One spark, and we will have light.' }] };
-          }
-          if (item === 'tinderbox') {
-            if (!s.flags.lampOiled) return say([{ speaker: 'Mira', text: 'Strike a spark in a dry lamp? Nothing to catch. It needs oil first.' }]);
-            if (!s.flags.lampWicked) return say([{ speaker: 'Mira', text: 'A spark would only burn the old stump. It needs a fresh wick first.' }]);
-            s.flags.lampLit = true;
-            s.objective = 'The lighthouse is lit!';
-            return win();
-          }
-          if (item === 'fish') return say([{ speaker: 'Mira', text: 'The lamp does not eat fish. Tobin does — that is who the fish is for.' }]);
-          if (item === 'key') return say([{ speaker: 'Mira', text: 'The lamp has no keyhole. The key already did its job at the door.' }]);
-          return say([{ speaker: 'Mira', text: `That does not belong on the lamp.` }]);
+        onUseItem(state, api, itemId) {
+          if (itemId === 'dough') useOven(state, api);
+          else if (itemId === 'spoon') say(state, 'Bima', 'I tap the oven with my spoon. It snores louder. No — it needs dough and a song.');
+          else say(state, 'Bima', 'The oven has no use for that. It wants dough, and then a song.');
         },
       },
       {
-        id: 'wickbox', label: 'Wick Box', x: 190, y: 430, r: 44, icon: '▤', walkX: 230,
-        onUse: (s) => say([
-          { speaker: 'Mira', text: s.flags.lampWicked
-            ? 'The wick box is empty now — its last good wick is burning in the lamp.'
-            : 'A tin box of spare wicks. I already carry one; the keeper always said a tinkerer keeps a spare.' },
-        ]),
+        id: 'bowl',
+        label: 'Mixing Bowl',
+        x: 330,
+        y: 420,
+        r: 34,
+        walkX: 330,
+        verb: 'Mix the dough',
+        onUse(state) {
+          mixTheDough(state);
+        },
+        onUseItem(state, _api, itemId) {
+          if (itemId === 'spoon') say(state, 'Bima', 'I stir the bowl with my spoon. It needs the real ingredients first: flour, moon-yeast and honey.');
+          else if (itemId === 'flour' || itemId === 'yeast' || itemId === 'honey') mixTheDough(state);
+          else say(state, 'Bima', 'That does not belong in the dough. Flour, moon-yeast and honey — that is the recipe.');
+        },
       },
       {
-        id: 'seawindow', label: 'Sea Window', x: 1060, y: 300, r: 54, icon: '◐', walkX: 1000,
-        onUse: (s) => say([
-          { speaker: 'Mira', text: s.flags.lampLit
-            ? 'Through the glass, the fishing boats are turning for home, following the light. They made it.'
-            : 'Through the glass: grey sea, grey sky, and somewhere out there, boats waiting for a light that is not there yet.' },
-        ]),
+        id: 'rack',
+        label: 'Dough Rack',
+        x: 1010,
+        y: 380,
+        r: 32,
+        walkX: 950,
+        verb: 'Look at the rack',
+        onUse(state) {
+          if (state.won) say(state, 'Bima', 'The rack is ready for the dawn loaf — golden, warm, and all ours.');
+          else say(state, 'Bima', 'Empty racks, waiting. By sunrise one of them will hold the dawn loaf — if I hurry.');
+        },
       },
       {
-        id: 'stairs', label: 'Stairs Down', x: 90, y: 480, r: 48, icon: '➜', walkX: 120,
-        onUse: () => go('door'),
+        id: 'kunang',
+        label: 'Kunang the Firefly',
+        x: 1060,
+        y: 168,
+        r: 26,
+        walkX: 960,
+        verb: 'Ask Kunang to sing',
+        onUse(state) {
+          talkToKunang(state);
+        },
+      },
+      {
+        id: 'frontDoor',
+        label: 'Door to the Front',
+        x: 112,
+        y: 358,
+        r: 34,
+        walkX: 132,
+        verb: 'Back to the front',
+        onUse(state, api) {
+          api.goToScene('front');
+        },
       },
     ],
   },
 };
 
-export function visibleHotspots(state) {
-  const scene = SCENES[state.scene];
-  return scene.hotspots.filter((h) => !h.visible || h.visible(state));
+export function hotspotsForScene(state) {
+  return SCENES[state.scene].hotspots;
 }
 
-export function hotspotLabel(hotspot, state) {
-  if (hotspot.labelFor) return hotspot.labelFor(state);
-  return hotspot.label;
+export function sceneName(state) {
+  return SCENES[state.scene].name;
 }
 
-export function itemName(itemId) {
-  return ITEM_DEFS[itemId] ? ITEM_DEFS[itemId].name : itemId;
+// Run a hotspot's action after Bima walks there. When an inventory item
+// is selected, the item is used on the hotspot instead.
+export function runHotspotUse(state, hotspot, api, itemId = null) {
+  if (itemId && hotspot.onUseItem) {
+    hotspot.onUseItem(state, api, itemId);
+    return;
+  }
+  hotspot.onUse(state, api);
 }
