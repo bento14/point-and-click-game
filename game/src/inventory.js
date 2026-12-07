@@ -1,48 +1,39 @@
-// inventory.js — the inventory strip: what Mira carries, which item is selected,
-// and where each item's slot sits on screen. The strip is always visible at the
-// bottom of the canvas, so the player always sees what she has.
+// inventory.js — the inventory strip's geometry and selection rules.
+// Drawing lives in render.js; this file only decides which slot a point
+// falls in and which item is selected.
 
-import { INVENTORY_HEIGHT, CANVAS_HEIGHT, CANVAS_WIDTH } from './config.js';
-import { ITEM_DEFS } from './state.js';
+import {
+  INVENTORY_Y,
+  SLOT_GAP,
+  SLOT_HEIGHT,
+  SLOT_START_X,
+  SLOT_WIDTH,
+  SLOT_Y,
+} from './config.js';
 
-export const SLOT_SIZE = 52;
-export const SLOT_GAP = 10;
-export const STRIP_Y = CANVAS_HEIGHT - INVENTORY_HEIGHT;
-
-// Slot rectangles, laid out left to right, for hit-testing and drawing.
-export function inventorySlots(state) {
-  const slots = [];
-  const startX = 118;
-  for (let i = 0; i < state.inventory.length; i++) {
-    const id = state.inventory[i];
-    slots.push({
-      itemId: id,
-      index: i,
-      x: startX + i * (SLOT_SIZE + SLOT_GAP),
-      y: STRIP_Y + 8,
-      w: SLOT_SIZE,
-      h: SLOT_SIZE,
-    });
-  }
-  return slots;
+export function slotRect(index) {
+  return {
+    x: SLOT_START_X + index * (SLOT_WIDTH + SLOT_GAP),
+    y: SLOT_Y,
+    w: SLOT_WIDTH,
+    h: SLOT_HEIGHT,
+  };
 }
 
-export function itemAt(state, x, y) {
-  for (const slot of inventorySlots(state)) {
-    if (x >= slot.x && x <= slot.x + slot.w && y >= slot.y && y <= slot.y + slot.h) {
-      return slot.itemId;
-    }
+export function slotAtPoint(x, y) {
+  if (y < INVENTORY_Y || y > INVENTORY_Y + 72) return -1;
+  for (let i = 0; i < 12; i++) {
+    const r = slotRect(i);
+    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return i;
   }
-  return null;
+  return -1;
 }
 
-export function itemDef(itemId) {
-  return ITEM_DEFS[itemId] || { id: itemId, name: itemId, icon: '?', hint: '' };
+export function toggleSelectedItem(state, id) {
+  state.selectedItem = state.selectedItem === id ? null : id;
 }
 
-export function inventoryHint(state) {
-  if (state.selectedItem) {
-    return `${itemDef(state.selectedItem).name} selected — click a hotspot to use it.`;
-  }
-  return 'Click an item to select it, then click a hotspot to use it.';
+export function selectedItemName(state) {
+  const item = state.inventory.find((entry) => entry.id === state.selectedItem);
+  return item ? item.name : null;
 }
